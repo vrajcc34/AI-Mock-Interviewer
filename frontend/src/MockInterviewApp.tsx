@@ -71,6 +71,9 @@ function speechSynthesisAvailable(): boolean {
   return typeof window !== 'undefined' && typeof window.speechSynthesis !== 'undefined'
 }
 
+const VOICE_STATUS_READY =
+  'Don\'t want to type? just talk by pressing the "Start Speaking" button! (only works in Google Chrome and you must enable microphone permissions)'
+
 const SUBMISSIONS_STORAGE_KEY = 'ai_mock_interviewer_submissions'
 const FAVORITES_STORAGE_KEY = 'ai_mock_interviewer_favorite_questions'
 const KEEP_SESSION_ENABLED_KEY = 'ai_mock_interviewer_keep_session_enabled'
@@ -649,7 +652,7 @@ export default function MockInterviewApp() {
 
   const [isListening, setIsListening] = useState(false)
   const [voiceStatus, setVoiceStatus] = useState(() =>
-    speechRecCtor ? 'Ready for voice input.' : 'Voice input unavailable in this browser.',
+    speechRecCtor ? VOICE_STATUS_READY : 'Voice input unavailable in this browser.',
   )
 
   const canEvaluate = Boolean(session && question && answer.trim() && !loadingFeedback)
@@ -707,7 +710,7 @@ export default function MockInterviewApp() {
   const clearAnswerField = useCallback(() => {
     setAnswer('')
     setVoiceStatus(
-      speechRecCtor ? 'Ready for voice input.' : 'Voice input unavailable in this browser.',
+      speechRecCtor ? VOICE_STATUS_READY : 'Voice input unavailable in this browser.',
     )
   }, [speechRecCtor])
 
@@ -793,7 +796,7 @@ export default function MockInterviewApp() {
     speechRecognitionRef.current = null
     setIsListening(false)
     setVoiceStatus(
-      speechRecCtor ? 'Ready for voice input.' : 'Voice input unavailable in this browser.',
+      speechRecCtor ? VOICE_STATUS_READY : 'Voice input unavailable in this browser.',
     )
   }, [stage, speechRecCtor])
 
@@ -872,7 +875,7 @@ export default function MockInterviewApp() {
     setIsListening(false)
     setVoiceStatus(
       getSpeechRecognitionConstructor()
-        ? 'Ready for voice input.'
+        ? VOICE_STATUS_READY
         : 'Voice input unavailable in this browser.',
     )
     try {
@@ -1092,7 +1095,7 @@ export default function MockInterviewApp() {
     speechRecognitionRef.current = null
     setIsListening(false)
     setVoiceStatus(
-      speechRecCtor ? 'Ready for voice input.' : 'Voice input unavailable in this browser.',
+      speechRecCtor ? VOICE_STATUS_READY : 'Voice input unavailable in this browser.',
     )
     setLoadingSetup(true)
     setStage('loading')
@@ -1233,7 +1236,7 @@ export default function MockInterviewApp() {
     speechRecognitionRef.current = null
     setIsListening(false)
     setVoiceStatus(
-      speechRecCtor ? 'Ready for voice input.' : 'Voice input unavailable in this browser.',
+      speechRecCtor ? VOICE_STATUS_READY : 'Voice input unavailable in this browser.',
     )
     try {
       await apiPost<{ status: string }>('/api/prepare-answer-retry', {
