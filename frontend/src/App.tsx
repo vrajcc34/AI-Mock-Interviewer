@@ -9,6 +9,7 @@ import React, {
 // ── API types ────────────────────────────────────────────────────────────────
 
 type Difficulty = 'easy' | 'medium' | 'hard'
+type InterviewType = 'behavioral' | 'technical' | 'general'
 
 interface ExamConfig {
   config_id: string
@@ -25,6 +26,7 @@ interface StartExamResponse {
   student_name: string
   domain: string
   difficulty: Difficulty
+  interview_type: InterviewType
   num_questions: number
 }
 
@@ -37,16 +39,12 @@ interface GenerateQuestionResponse {
   total_questions: number
 }
 
-interface CriterionScore {
-  criterion: string
-  score: number
-  feedback: string
-}
-
 interface GradeAnswerResponse {
-  criterion_scores: CriterionScore[]
-  overall_score: number
-  grading_explanation: string
+  score: number
+  strengths: string[]
+  weaknesses: string[]
+  coaching_tip: string
+  improved_answer: string
   question_index: number
 }
 
@@ -57,9 +55,11 @@ interface QuestionReport {
   background_info: string
   grading_rubric: string[]
   student_answer: string
-  criterion_scores: CriterionScore[]
-  overall_score: number
-  grading_explanation: string
+  score: number
+  strengths: string[]
+  weaknesses: string[]
+  coaching_tip: string
+  improved_answer: string
   time_spent_seconds: number
 }
 
@@ -188,8 +188,9 @@ function Stamp({ children = 'Certified Rubric' }: { children?: React.ReactNode }
 }
 
 function scoreClass(score: number): string {
-  if (score >= 85) return 'text-ink'
-  if (score >= 65) return 'text-ink'
+  const normalized = score <= 10 ? score * 10 : score
+  if (normalized >= 85) return 'text-ink'
+  if (normalized >= 65) return 'text-ink'
   return 'text-oxblood'
 }
 
@@ -271,7 +272,7 @@ function Landing({ navigate }: { navigate: (path: string) => void }) {
 
   return (
     <div className="mx-auto max-w-5xl px-6 py-14 md:py-20">
-      <Masthead dateLabel={today} subtitle="Essays, rubrics, and composite grades since MMXXV" />
+      <Masthead dateLabel={today} subtitle="Mock interviews and coaching feedback" />
 
       <div className="mt-12 grid grid-cols-1 md:grid-cols-2 gap-6">
         <button
@@ -284,11 +285,10 @@ function Landing({ navigate }: { navigate: (path: string) => void }) {
             I am a <span className="serif-italic">student.</span>
           </span>
           <p className="door-body">
-            Sit an exam drafted by your instructor. Write essay responses, have each one marked
-            against a rubric, and receive a composite grade at the end of the session.
+            Practice one mock interview question tailored to your role and get instant AI coaching.
           </p>
           <div className="mt-4 flex items-center gap-2 font-mono text-xs uppercase tracking-[0.2em] text-ink-soft">
-            <span>Begin the examination</span>
+            <span>Start mock interview</span>
             <span>→</span>
           </div>
         </button>
@@ -303,8 +303,7 @@ function Landing({ navigate }: { navigate: (path: string) => void }) {
             I am an <span className="serif-italic">instructor.</span>
           </span>
           <p className="door-body">
-            Author an exam: choose a domain, set the covered topics, the number of questions, the
-            difficulty, and any special directives. Review your students' performance afterwards.
+            Configure reusable interview templates and review completed interview reports.
           </p>
           <div className="mt-4 flex items-center gap-2 font-mono text-xs uppercase tracking-[0.2em] text-ink-soft">
             <span>Enter the faculty lounge</span>
@@ -663,7 +662,8 @@ function StudentSetup({
   const [studentName, setStudentName] = useState('')
   const [domain, setDomain] = useState('')
   const [difficulty, setDifficulty] = useState<Difficulty>('medium')
-  const [numQuestions, setNumQuestions] = useState(3)
+  const [interviewType, setInterviewType] = useState<InterviewType>('general')
+  const numQuestions = 1
   const [topics, setTopics] = useState<string[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -682,7 +682,7 @@ function StudentSetup({
           setSelectedConfigId(pick.config_id)
           setDomain(pick.domain)
           setDifficulty(pick.difficulty)
-          setNumQuestions(pick.num_questions)
+          setInterviewType((pick as { interview_type?: InterviewType }).interview_type ?? 'general')
           setTopics(pick.topics)
         }
       })
@@ -704,7 +704,7 @@ function StudentSetup({
     setSelectedConfigId(cfg.config_id)
     setDomain(cfg.domain)
     setDifficulty(cfg.difficulty)
-    setNumQuestions(cfg.num_questions)
+    setInterviewType((cfg as { interview_type?: InterviewType }).interview_type ?? 'general')
     setTopics(cfg.topics)
   }
 
@@ -717,6 +717,7 @@ function StudentSetup({
         domain: domain.trim(),
         num_questions: numQuestions,
         difficulty,
+        interview_type: interviewType,
         topics,
         student_name: studentName.trim() || 'Anonymous Student',
         config_id: selectedConfigId,
@@ -737,7 +738,7 @@ function StudentSetup({
         Candidate <span className="serif-italic">registration.</span>
       </h1>
       <p className="mt-3 font-serif text-ink-soft">
-        Sign the roll, pick an exam, and commence.
+        Enter your mock interview details and begin.
       </p>
 
       <form onSubmit={handleStart} className="paper paper-margin mt-10 p-8 md:p-10 space-y-8 rise">
@@ -754,7 +755,7 @@ function StudentSetup({
             />
           </div>
           <div>
-            <label className="field-label" htmlFor="config">Exam script</label>
+            <label className="field-label" htmlFor="config">Interview template</label>
             <select
               id="config"
               value={selectedConfigId ?? '__custom__'}
@@ -763,14 +764,14 @@ function StudentSetup({
             >
               {configs && configs.length > 0 && configs.map(c => (
                 <option key={c.config_id} value={c.config_id}>
-                  {c.domain} · {c.difficulty} · {c.num_questions}Q
+                  {c.domain} · {c.difficulty}
                 </option>
               ))}
-              <option value="__custom__">Custom (self-directed)</option>
+              <option value="__custom__">Custom</option>
             </select>
             {configs && configs.length === 0 && (
               <p className="mt-2 font-serif italic text-sm text-ink-soft">
-                No instructor-filed exams yet. Compose your own.
+                No saved templates yet. Create your own.
               </p>
             )}
           </div>
@@ -799,23 +800,24 @@ function StudentSetup({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           <div>
-            <label className="field-label" htmlFor="num">Questions in this sitting</label>
-            <input
-              id="num"
-              type="number"
-              min={1}
-              max={10}
-              value={numQuestions}
-              onChange={e => setNumQuestions(Math.max(1, Math.min(10, Number(e.target.value) || 1)))}
+            <label className="field-label" htmlFor="interview-type">Interview type</label>
+            <select
+              id="interview-type"
+              value={interviewType}
+              onChange={e => setInterviewType(e.target.value as InterviewType)}
               className="input-field mt-2"
-            />
+            >
+              <option value="general">General</option>
+              <option value="behavioral">Behavioral</option>
+              <option value="technical">Technical</option>
+            </select>
           </div>
           <div>
             <span className="field-label">Topics covered</span>
             <div className="mt-3 flex flex-wrap gap-2">
               {topics.length === 0 ? (
                 <span className="font-serif italic text-sm text-ink-soft">
-                  The examiner will select distinct subtopics.
+                  Optional focus topics to guide question generation.
                 </span>
               ) : (
                 topics.map(t => <span key={t} className="chip">{t}</span>)
@@ -831,7 +833,7 @@ function StudentSetup({
             Good luck.
           </span>
           <button type="submit" disabled={loading || !domain.trim()} className="btn-primary">
-            {loading ? 'Seating you…' : 'Begin the exam →'}
+            {loading ? 'Starting…' : 'Start mock interview →'}
           </button>
         </div>
       </form>
@@ -939,7 +941,7 @@ function StudentExam({
 
       <div className="mt-8">
         {phase.kind === 'loading-question' && (
-          <LoadingPaper headline="Composing your question…" />
+          <LoadingPaper headline="Generating your interview question…" />
         )}
         {phase.kind === 'writing' && (
           <WritingPaper
@@ -948,7 +950,7 @@ function StudentExam({
           />
         )}
         {phase.kind === 'grading' && (
-          <LoadingPaper headline="Red pen, red ink — grading…" />
+          <LoadingPaper headline="Evaluating your interview answer…" />
         )}
         {phase.kind === 'reviewing' && (
           <ReviewPaper
@@ -1060,13 +1062,13 @@ function WritingPaper({
           required
           value={answer}
           onChange={e => setAnswer(e.target.value)}
-          placeholder="Compose your essay…"
+          placeholder="Type your interview answer..."
           className="input-field mt-2"
         />
       </div>
 
       <div className="mt-6">
-        <div className="field-label">Marked against</div>
+        <div className="field-label">Evaluation focus</div>
         <ul className="mt-2 space-y-1 font-serif text-ink-soft">
           {question.grading_rubric.map((r, i) => (
             <li key={i} className="flex gap-2">
@@ -1112,44 +1114,48 @@ function ReviewPaper({
           </span>
         </div>
         <div className="text-right">
-          <div className="field-label">Overall score</div>
-          <div className={'font-display text-6xl leading-none ' + scoreClass(grade.overall_score)}>
-            {grade.overall_score}
-            <span className="text-ink-soft text-2xl"> / 100</span>
+          <div className="field-label">Interview score</div>
+          <div className={'font-display text-6xl leading-none ' + scoreClass(grade.score * 10)}>
+            {grade.score}
+            <span className="text-ink-soft text-2xl"> / 10</span>
           </div>
         </div>
       </div>
 
-      <ScoreBar score={grade.overall_score} />
+      <ScoreBar score={grade.score * 10} />
 
       <div>
-        <div className="field-label">Per-criterion marks</div>
+        <div className="field-label">Strengths</div>
         <div className="mt-3 space-y-4">
-          {grade.criterion_scores.map((c, i) => (
+          {grade.strengths.map((item, i) => (
             <div key={i} className="border border-ink/20 p-4">
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <div className="font-mono text-xs tracking-[0.2em] uppercase text-oxblood">
-                    [{String(i + 1).padStart(2, '0')}]
-                  </div>
-                  <div className="font-serif text-base mt-1">{c.criterion}</div>
-                </div>
-                <div className={'font-display text-3xl ' + scoreClass(c.score)}>
-                  {c.score}
-                  <span className="text-ink-soft text-sm">/100</span>
-                </div>
+              <div className="font-mono text-xs tracking-[0.2em] uppercase text-oxblood">
+                [{String(i + 1).padStart(2, '0')}]
               </div>
-              <ScoreBar score={c.score} />
-              <p className="mt-3 font-serif text-ink-soft leading-relaxed">{c.feedback}</p>
+              <p className="mt-2 font-serif text-ink-soft leading-relaxed">{item}</p>
             </div>
           ))}
         </div>
       </div>
 
       <div>
-        <div className="field-label">Examiner's remark</div>
+        <div className="field-label">Weaknesses</div>
+        <ul className="mt-2 space-y-2 font-serif leading-relaxed">
+          {grade.weaknesses.map((item, i) => (
+            <li key={i}>- {item}</li>
+          ))}
+        </ul>
+      </div>
+
+      <div>
+        <div className="field-label">Coaching tip</div>
+        <p className="mt-2 font-serif leading-relaxed">{grade.coaching_tip}</p>
+      </div>
+
+      <div>
+        <div className="field-label">Stronger sample answer</div>
         <p className="mt-2 font-serif leading-relaxed whitespace-pre-line">
-          {grade.grading_explanation}
+          {grade.improved_answer}
         </p>
       </div>
 
@@ -1204,12 +1210,12 @@ function ExamReport({
             {report.composite_score}
           </div>
           <div className="font-mono text-xs tracking-[0.22em] uppercase text-ink-soft">
-            out of 100
+            out of 10
           </div>
         </div>
       </div>
 
-      <ScoreBar score={report.composite_score} />
+      <ScoreBar score={report.composite_score * 10} />
 
       <div>
         <div className="field-label">Examiner's composite feedback</div>
@@ -1232,19 +1238,17 @@ function ExamReport({
                     {q.question}
                   </div>
                 </div>
-                <div className={'font-display text-4xl shrink-0 ' + scoreClass(q.overall_score)}>
-                  {q.overall_score}
+                <div className={'font-display text-4xl shrink-0 ' + scoreClass(q.score * 10)}>
+                  {q.score}
                 </div>
               </div>
               <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
-                {q.criterion_scores.map((c, j) => (
+                {q.strengths.map((c, j) => (
                   <div key={j} className="border border-ink/10 p-2">
                     <div className="font-mono text-[10px] tracking-[0.2em] uppercase text-ink-soft">
-                      {c.criterion}
+                      strength
                     </div>
-                    <div className={'font-display text-xl ' + scoreClass(c.score)}>
-                      {c.score}
-                    </div>
+                    <div className="font-serif text-sm">{c}</div>
                   </div>
                 ))}
               </div>

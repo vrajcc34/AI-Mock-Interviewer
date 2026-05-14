@@ -13,6 +13,7 @@ from app.main import (
     extract_together_content,
     get_together_api_key,
     normalize_criterion_name,
+    normalize_practice_goal,
     parse_llm_content,
 )
 
@@ -69,6 +70,10 @@ def test_start_exam_request_trims_and_defaults_student_name() -> None:
     assert request.config_id is None
 
 
+def test_normalize_practice_goal_maps_legacy_technical_label() -> None:
+    assert normalize_practice_goal("Prepare for technical questions") == "Prepare for role-specific questions"
+
+
 def test_grade_answer_request_trims_student_answer() -> None:
     request = GradeAnswerRequest(
         session_id="abc",
@@ -77,6 +82,17 @@ def test_grade_answer_request_trims_student_answer() -> None:
     )
 
     assert request.student_answer == "The empire weakened over time."
+    assert request.harsher_feedback is False
+
+
+def test_grade_answer_request_accepts_harsher_feedback() -> None:
+    req = GradeAnswerRequest(
+        session_id="abc",
+        student_answer="Short answer here.",
+        time_spent_seconds=30,
+        harsher_feedback=True,
+    )
+    assert req.harsher_feedback is True
 
 
 def test_grade_answer_request_rejects_blank_student_answer() -> None:

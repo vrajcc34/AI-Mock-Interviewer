@@ -87,28 +87,21 @@ def test_full_exam_flow_grades_and_finishes(
                 grading_rubric=["Explains the topic", "Uses evidence"],
                 topic=f"Subtopic {index}",
             )
-        if model is main.GradeAnswerResponse:
-            return main.GradeAnswerResponse(
-                criterion_scores=[
-                    main.CriterionScore(
-                        criterion="Explains the topic",
-                        score=82,
-                        feedback="Add more specific examples.",
-                    ),
-                    main.CriterionScore(
-                        criterion="Uses evidence",
-                        score=88,
-                        feedback="Good citations; cite one more source.",
-                    ),
-                ],
-                overall_score=85,
-                grading_explanation="Solid answer; add one concrete example.",
-                question_index=0,
+        if model is main.LLMGradeAnswer:
+            return main.LLMGradeAnswer(
+                overall_score=8,
+                communication_score=8,
+                relevance_score=8,
+                specificity_score=7,
+                strengths=["Clear structure", "Relevant examples"],
+                weaknesses=["Could be more specific"],
+                coaching_tip="Use the STAR framework with measurable outcomes.",
+                improved_answer="I would start by clarifying context, action, and impact.",
             )
         if model is main.LLMComposite:
             return main.LLMComposite(
-                composite_score=86,
-                composite_feedback="Strong work overall; deepen evidence.",
+                composite_score=8,
+                composite_feedback="Strong interview performance overall.",
             )
         raise AssertionError(f"Unexpected response_model: {model}")
 
@@ -139,17 +132,21 @@ def test_full_exam_flow_grades_and_finishes(
             "/api/grade-answer",
             json={
                 "session_id": session_id,
-                "student_answer": "My answer references political decline.",
+                "student_answer": (
+                    "Political decline, economic strain, and military pressure all contributed. "
+                    "I would compare regional instability with leadership turnover and use "
+                    "specific examples to support the argument."
+                ),
                 "time_spent_seconds": 300,
             },
         )
         assert g.status_code == 200
-        assert g.json()["overall_score"] == 85
+        assert g.json()["overall_score"] == 8
 
     finish = client.post("/api/finish-exam", json={"session_id": session_id})
     assert finish.status_code == 200
     body = finish.json()
-    assert body["composite_score"] == 86
+    assert body["composite_score"] == 8
     assert body["num_questions"] == 2
     assert len(body["questions"]) == 2
     assert body["total_time_seconds"] == 600
@@ -172,18 +169,16 @@ def test_generate_question_rejects_when_exam_full(
                 grading_rubric=["Clear explanation"],
                 topic="Sole topic",
             )
-        if model is main.GradeAnswerResponse:
-            return main.GradeAnswerResponse(
-                criterion_scores=[
-                    main.CriterionScore(
-                        criterion="Clear explanation",
-                        score=70,
-                        feedback="Organize the argument more clearly.",
-                    ),
-                ],
-                overall_score=70,
-                grading_explanation="Clear enough; tighten structure.",
-                question_index=0,
+        if model is main.LLMGradeAnswer:
+            return main.LLMGradeAnswer(
+                overall_score=7,
+                communication_score=7,
+                relevance_score=8,
+                specificity_score=6,
+                strengths=["Relevant answer"],
+                weaknesses=["Needs more detail"],
+                coaching_tip="Add concrete examples from projects or coursework.",
+                improved_answer="I would highlight one specific scenario and outcome.",
             )
         raise AssertionError(f"Unexpected model {model}")
 
@@ -212,7 +207,7 @@ def test_generate_question_rejects_when_exam_full(
     assert "already been generated" in second.json()["detail"]
 
 
-def test_grade_answer_rejects_wrong_criterion_count(
+def test_grade_answer_returns_structured_interview_feedback(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def fake_call_together_json(**kwargs: Any) -> Any:
@@ -224,18 +219,70 @@ def test_grade_answer_rejects_wrong_criterion_count(
                 grading_rubric=["A", "B"],
                 topic="Topic",
             )
-        if model is main.GradeAnswerResponse:
-            return main.GradeAnswerResponse(
-                criterion_scores=[
-                    main.CriterionScore(
-                        criterion="A",
-                        score=80,
-                        feedback="Add evidence.",
-                    ),
-                ],
-                overall_score=80,
-                grading_explanation="Explanation.",
-                question_index=0,
+        if model is main.LLMGradeAnswer:
+            return main.LLMGradeAnswer(
+                overall_score=8,
+                communication_score=8,
+                relevance_score=8,
+                specificity_score=7,
+                strengths=["Clear answer"],
+                weaknesses=["Could add metrics"],
+                coaching_tip="Quantify impact in one sentence.",
+                improved_answer="I would mention the project result and what I learned.",
+            )
+        raise AssertionError
+
+    monkeypatch.setattr(main, "call_together_json", fake_call_together_json)
+
+    start = client.post(
+        "/api/start-exam",
+        json={"domain": "History", "num_questions": 1, "difficulty": "easy"},
+    ).json()
+
+    client.post("/api/generate-question", json={"session_id": start["session_id"]})
+
+    graded = client.post(
+        "/api/grade-answer",
+        json={
+            "session_id": start["session_id"],
+            "student_answer": (
+                "I would structure my response by first clarifying the objective, then sharing "
+                "one concrete example with measurable impact and lessons learned."
+            ),
+            "time_spent_seconds": 60,
+        },
+    )
+
+    assert graded.status_code == 200
+    body = graded.json()
+    assert body["overall_score"] == 8
+    assert body["communication_score"] == 8
+    assert body["relevance_score"] == 8
+    assert body["specificity_score"] == 7
+    assert body["strengths"]
+    assert body["weaknesses"]
+    assert body["coaching_tip"]
+    assert body["improved_answer"]
+
+
+def test_grade_answer_applies_fallbacks_for_sparse_llm_output(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fake_call_together_json(**kwargs: Any) -> Any:
+        model = kwargs["response_model"]
+        if model is main.LLMGeneratedQuestion:
+            return main.LLMGeneratedQuestion(
+                background_info="Context.",
+                question="Interview question?",
+                grading_rubric=["Clarity", "Relevance"],
+                topic="Topic",
+            )
+        if model is main.LLMGradeAnswer:
+            return main.LLMGradeAnswer(
+                strengths=[],
+                weaknesses=[],
+                coaching_tip="",
+                improved_answer="",
             )
         raise AssertionError
 
@@ -257,8 +304,94 @@ def test_grade_answer_rejects_wrong_criterion_count(
         },
     )
 
-    assert graded.status_code == 502
-    assert "wrong number of items" in graded.json()["detail"]
+    assert graded.status_code == 200
+    body = graded.json()
+    assert body["strengths"]
+    assert body["weaknesses"]
+    assert body["coaching_tip"]
+    assert body["improved_answer"]
+    assert 0 <= body["overall_score"] <= 10
+
+
+def test_prepare_answer_retry_allows_second_grade_same_session(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    grade_calls = {"n": 0}
+
+    async def fake_call_together_json(**kwargs: Any) -> Any:
+        model = kwargs["response_model"]
+        if model is main.LLMGeneratedQuestion:
+            return main.LLMGeneratedQuestion(
+                background_info="Context.",
+                question="Same question?",
+                grading_rubric=["Clarity", "Relevance"],
+                topic="Topic",
+            )
+        if model is main.LLMGradeAnswer:
+            grade_calls["n"] += 1
+            score = 6 if grade_calls["n"] == 1 else 8
+            return main.LLMGradeAnswer(
+                overall_score=score,
+                communication_score=score,
+                relevance_score=score,
+                specificity_score=score,
+                strengths=["Point A", "Point B"],
+                weaknesses=["Gap A", "Gap B"],
+                coaching_tip="Keep going.",
+                improved_answer="Stronger answer.",
+                star_check=None,
+            )
+        raise AssertionError
+
+    monkeypatch.setattr(main, "call_together_json", fake_call_together_json)
+
+    start = client.post(
+        "/api/start-exam",
+        json={
+            "domain": "History",
+            "num_questions": 1,
+            "difficulty": "easy",
+            "practice_goal": "Be more concise",
+        },
+    ).json()
+    sid = start["session_id"]
+    assert start.get("practice_goal") == "Be more concise"
+
+    client.post("/api/generate-question", json={"session_id": sid})
+    long_answer = (
+        "In my internship I coordinated weekly stakeholder updates, clarified requirements "
+        "with product managers, and documented decisions in Confluence. When timelines slipped "
+        "I proposed a revised milestone plan and negotiated scope with engineering leads. "
+        "We delivered the dashboard two weeks late but improved forecast accuracy by twelve "
+        "percent and reduced support tickets through clearer onboarding copy."
+    )
+    first = client.post(
+        "/api/grade-answer",
+        json={
+            "session_id": sid,
+            "student_answer": long_answer,
+            "time_spent_seconds": 60,
+            "confidence_level": "Medium",
+        },
+    )
+    assert first.status_code == 200
+    assert first.json()["overall_score"] == 6
+
+    retry = client.post("/api/prepare-answer-retry", json={"session_id": sid})
+    assert retry.status_code == 200
+    assert retry.json()["status"] == "ok"
+
+    second = client.post(
+        "/api/grade-answer",
+        json={
+            "session_id": sid,
+            "student_answer": long_answer + " I also mentored two analysts on SQL quality.",
+            "time_spent_seconds": 90,
+            "confidence_level": "High",
+        },
+    )
+    assert second.status_code == 200
+    assert second.json()["overall_score"] == 8
 
 
 def test_finish_exam_rejects_no_graded_answers(client: TestClient) -> None:

@@ -9,6 +9,7 @@ const startExamResponse = {
   student_name: 'Livia',
   domain: 'Roman History',
   difficulty: 'medium' as const,
+  interview_type: 'general' as const,
   num_questions: 1,
 }
 
@@ -22,20 +23,11 @@ const generatedQuestion = {
 }
 
 const gradedAnswer = {
-  criterion_scores: [
-    {
-      criterion: 'Explains multiple causes',
-      score: 90,
-      feedback: 'Mention administrative reforms under Diocletian.',
-    },
-    {
-      criterion: 'Uses supporting evidence',
-      score: 84,
-      feedback: 'Cite at least one primary source for stronger support.',
-    },
-  ],
-  overall_score: 87,
-  grading_explanation: 'Solid coverage; add one primary source to push into A-range.',
+  score: 8,
+  strengths: ['Clear structure', 'Good relevance to role'],
+  weaknesses: ['Needs more concrete metrics'],
+  coaching_tip: 'Use one STAR example with measurable impact.',
+  improved_answer: 'In my internship, I identified a bottleneck and improved processing speed by 20%.',
   question_index: 0,
 }
 
@@ -53,14 +45,16 @@ const finishedExam = {
       background_info: 'Late-antique political instability.',
       grading_rubric: ['Explains multiple causes', 'Uses supporting evidence'],
       student_answer: 'The empire weakened because of leadership issues and invasions.',
-      criterion_scores: gradedAnswer.criterion_scores,
-      overall_score: 87,
-      grading_explanation: gradedAnswer.grading_explanation,
+      score: 8,
+      strengths: gradedAnswer.strengths,
+      weaknesses: gradedAnswer.weaknesses,
+      coaching_tip: gradedAnswer.coaching_tip,
+      improved_answer: gradedAnswer.improved_answer,
       time_spent_seconds: 240,
     },
   ],
-  composite_score: 88,
-  composite_feedback: 'Composite: solid synthesis of political and military causes.',
+  composite_score: 8,
+  composite_feedback: 'Strong overall interview performance.',
   total_time_seconds: 240,
   completed_at: '2026-04-16T10:15:00.000Z',
 }
@@ -89,10 +83,10 @@ describe('App', () => {
 
     render(<App />)
 
-    expect(screen.getByText(/begin the examination/i)).toBeInTheDocument()
+    expect(screen.getByText(/start mock interview/i)).toBeInTheDocument()
 
-    await user.click(screen.getByText(/begin the examination/i))
-    expect(await screen.findByText(/sign the roll, pick an exam/i)).toBeInTheDocument()
+    await user.click(screen.getByText(/start mock interview/i))
+    expect(await screen.findByText(/mock interview details/i)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /back to foyer/i }))
     await user.click(screen.getByText(/enter the faculty lounge/i))
@@ -101,7 +95,7 @@ describe('App', () => {
     ).toBeInTheDocument()
   })
 
-  it('completes a student exam end-to-end, showing per-criterion feedback and composite', async () => {
+  it('completes a mock interview flow end-to-end and shows coaching output', async () => {
     const user = userEvent.setup()
     const fetchMock = vi.fn().mockImplementation((url: string) => {
       if (url === '/api/exam-configs') {
@@ -126,11 +120,11 @@ describe('App', () => {
     window.history.pushState({}, '', '/student')
     render(<App />)
 
-    await screen.findByText(/sign the roll, pick an exam/i)
+    await screen.findByText(/mock interview details/i)
 
     await user.type(screen.getByLabelText(/your name/i), 'Livia')
     await user.type(screen.getByLabelText(/^domain$/i), 'Roman History')
-    await user.click(screen.getByRole('button', { name: /begin the exam/i }))
+    await user.click(screen.getByRole('button', { name: /start mock interview/i }))
 
     await screen.findByText(/western roman empire fall/i)
     await user.type(
@@ -139,20 +133,16 @@ describe('App', () => {
     )
     await user.click(screen.getByRole('button', { name: /submit for marking/i }))
 
-    await screen.findByText(/examiner's remark/i)
-    // Per-criterion feedback visible
-    expect(
-      screen.getByText(/mention administrative reforms under diocletian/i),
-    ).toBeInTheDocument()
-    expect(screen.getByText(/cite at least one primary source/i)).toBeInTheDocument()
-    // Overall score visible
-    expect(screen.getAllByText('87').length).toBeGreaterThan(0)
+    await screen.findByText(/coaching tip/i)
+    expect(screen.getByText(/clear structure/i)).toBeInTheDocument()
+    expect(screen.getByText(/needs more concrete metrics/i)).toBeInTheDocument()
+    expect(screen.getAllByText('8').length).toBeGreaterThan(0)
 
     await user.click(screen.getByRole('button', { name: /finish exam/i }))
 
     await screen.findByText(/examiner's composite feedback/i)
-    expect(screen.getByText(/composite: solid synthesis/i)).toBeInTheDocument()
-    expect(screen.getByText('88')).toBeInTheDocument()
+    expect(screen.getByText(/strong overall interview performance/i)).toBeInTheDocument()
+    expect(screen.getAllByText('8').length).toBeGreaterThan(0)
 
     const startCall = fetchMock.mock.calls.find(c => c[0] === '/api/start-exam')
     expect(startCall).toBeTruthy()
@@ -160,8 +150,9 @@ describe('App', () => {
     expect(startBody).toMatchObject({
       domain: 'Roman History',
       student_name: 'Livia',
-      num_questions: 3,
+      num_questions: 1,
       difficulty: 'medium',
+      interview_type: 'general',
     })
 
     const gradeCall = fetchMock.mock.calls.find(c => c[0] === '/api/grade-answer')
@@ -187,9 +178,9 @@ describe('App', () => {
     window.history.pushState({}, '', '/student')
     render(<App />)
 
-    await screen.findByText(/sign the roll, pick an exam/i)
+    await screen.findByText(/mock interview details/i)
     await user.type(screen.getByLabelText(/^domain$/i), 'Math')
-    await user.click(screen.getByRole('button', { name: /begin the exam/i }))
+    await user.click(screen.getByRole('button', { name: /start mock interview/i }))
 
     expect(await screen.findByText(/start-exam failed upstream/i)).toBeInTheDocument()
   })

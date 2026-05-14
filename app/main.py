@@ -20,46 +20,62 @@ TOGETHER_MODEL = "meta-llama/Llama-3.3-70B-Instruct-Turbo"
 ResponseModelT = TypeVar("ResponseModelT", bound=BaseModel)
 
 Difficulty = Literal["easy", "medium", "hard"]
+InterviewType = Literal["behavioral", "technical", "general"]
+ConfidenceLevel = Literal["Low", "Medium", "High"]
+
+DEFAULT_PRACTICE_GOAL = "Sound more confident"
+ALLOWED_PRACTICE_GOALS: tuple[str, ...] = (
+    "Sound more confident",
+    "Use better examples",
+    "Be more concise",
+    "Prepare for role-specific questions",
+    "Improve structure",
+)
+
+_PRACTICE_GOAL_LEGACY_ALIASES: dict[str, str] = {
+    "Prepare for technical questions": "Prepare for role-specific questions",
+}
+
+
+def normalize_practice_goal(value: Optional[str]) -> str:
+    if not value:
+        return DEFAULT_PRACTICE_GOAL
+    cleaned = value.strip()
+    cleaned = _PRACTICE_GOAL_LEGACY_ALIASES.get(cleaned, cleaned)
+    return cleaned if cleaned in ALLOWED_PRACTICE_GOALS else DEFAULT_PRACTICE_GOAL
 
 
 # ── Difficulty guidance (shared by generation + grading) ─────────────────────
 
 DIFFICULTY_QUESTION_STYLE: dict[str, str] = {
     "easy": (
-        "Ask a broad, conceptual essay question that invites the student to "
-        "explain the main ideas of the topic in their own words. The question "
-        "should test foundational understanding, not memorized detail."
+        "Ask an approachable interview question suitable for an entry-level "
+        "candidate. Prioritize clear communication and practical thinking over "
+        "deep specialization."
     ),
     "medium": (
-        "Ask an analytical or comparative essay question that requires the "
-        "student to go beyond a summary. They should analyze a specific "
-        "aspect of the topic, compare two ideas, or trace cause and effect "
-        "using concrete evidence."
+        "Ask a role-relevant interview question that requires some analysis, "
+        "examples, and structured communication. Expect moderate depth."
     ),
     "hard": (
-        "Ask a demanding critical-thinking essay question that forces the "
-        "student to synthesize at least two distinct concepts, weigh "
-        "competing interpretations, and defend an argued position with "
-        "evidence. The prompt should have no single simple answer."
+        "Ask a challenging interview question that tests depth, judgment, and "
+        "clarity under pressure. Require concrete examples and thoughtful "
+        "reasoning."
     ),
 }
 
 DIFFICULTY_GRADING_STRICTNESS: dict[str, str] = {
     "easy": (
-        "Grade leniently for an introductory student. Reward genuine "
-        "conceptual understanding even if details are thin. Penalize only "
-        "clear misconceptions or empty answers."
+        "Grade leniently for beginner interviewers. Reward clear thought, "
+        "basic relevance, and coachable communication."
     ),
     "medium": (
-        "Grade to a standard undergraduate bar. Reward accurate analysis "
-        "with concrete evidence; penalize vague generalities and "
-        "unsupported claims."
+        "Grade to an entry-level hiring bar. Reward specific examples, clear "
+        "structure, and role relevance; penalize vagueness."
     ),
     "hard": (
-        "Grade strictly at an advanced level. Require synthesis across "
-        "multiple concepts, specific evidence, engagement with "
-        "counterarguments, and a defended thesis. Award high scores only "
-        "when the answer truly earns them."
+        "Grade strictly for competitive interview performance. Require precise "
+        "examples, strong structure, and confident role-relevant reasoning."
     ),
 }
 
@@ -76,6 +92,7 @@ class ConfigureExamRequest(BaseModel):
     topics: list[str] = Field(default_factory=list, max_length=20)
     num_questions: int = Field(ge=1, le=10)
     difficulty: Difficulty
+    interview_type: InterviewType = "general"
     special_instructions: str = Field(default="", max_length=2000)
 
     @field_validator("domain")
@@ -103,6 +120,7 @@ class ConfigureExamResponse(BaseModel):
     topics: list[str]
     num_questions: int
     difficulty: Difficulty
+    interview_type: InterviewType
     special_instructions: str
     created_at: str
 
@@ -111,6 +129,8 @@ class StartExamRequest(BaseModel):
     domain: str = Field(min_length=1, max_length=200)
     num_questions: int = Field(ge=1, le=10)
     difficulty: Difficulty
+    interview_type: InterviewType = "general"
+    practice_goal: Optional[str] = Field(default=None, max_length=120)
     topics: list[str] = Field(default_factory=list, max_length=20)
     student_name: str = Field(default="Anonymous Student", max_length=120)
     config_id: Optional[str] = None
@@ -139,18 +159,21 @@ class StartExamResponse(BaseModel):
     student_name: str
     domain: str
     difficulty: Difficulty
+    interview_type: InterviewType
     num_questions: int
+    practice_goal: str
 
 
 class GenerateQuestionRequest(BaseModel):
     session_id: str = Field(min_length=1)
+    practice_goal: Optional[str] = Field(default=None, max_length=120)
 
 
 class GenerateQuestionResponse(BaseModel):
     background_info: str = Field(
         description="A short paragraph of context to show the student."
     )
-    question: str = Field(description="A single essay question.")
+    question: str = Field(description="A single interview question.")
     grading_rubric: list[str] = Field(
         min_length=1,
         description="A list of criteria the student's answer should satisfy.",
@@ -169,10 +192,20 @@ class LLMGeneratedQuestion(BaseModel):
     topic: str
 
 
+class StarCheck(BaseModel):
+    situation: bool = False
+    task: bool = False
+    action: bool = False
+    result: bool = False
+
+
 class GradeAnswerRequest(BaseModel):
     session_id: str = Field(min_length=1)
     student_answer: str = Field(min_length=1, max_length=25000)
     time_spent_seconds: float = Field(ge=0, le=86400)
+    practice_goal: Optional[str] = Field(default=None, max_length=120)
+    confidence_level: Optional[ConfidenceLevel] = None
+    harsher_feedback: bool = False
 
     @field_validator("student_answer")
     @classmethod
@@ -190,10 +223,28 @@ class CriterionScore(BaseModel):
 
 
 class GradeAnswerResponse(BaseModel):
-    criterion_scores: list[CriterionScore] = Field(min_length=1)
-    overall_score: int = Field(ge=0, le=100)
-    grading_explanation: str = Field(min_length=1)
+    overall_score: int = Field(ge=0, le=10)
+    communication_score: int = Field(ge=0, le=10)
+    relevance_score: int = Field(ge=0, le=10)
+    specificity_score: int = Field(ge=0, le=10)
+    strengths: list[str] = Field(min_length=1)
+    weaknesses: list[str] = Field(min_length=1)
+    coaching_tip: str = Field(min_length=1)
+    improved_answer: str = Field(min_length=1)
     question_index: int = Field(ge=0)
+    star_check: StarCheck | None = None
+
+
+class LLMGradeAnswer(BaseModel):
+    overall_score: int | None = Field(default=None, ge=0, le=10)
+    communication_score: int | None = Field(default=None, ge=0, le=10)
+    relevance_score: int | None = Field(default=None, ge=0, le=10)
+    specificity_score: int | None = Field(default=None, ge=0, le=10)
+    strengths: list[str] = Field(default_factory=list)
+    weaknesses: list[str] = Field(default_factory=list)
+    coaching_tip: str | None = None
+    improved_answer: str | None = None
+    star_check: StarCheck | None = None
 
 
 class FinishExamRequest(BaseModel):
@@ -207,10 +258,16 @@ class QuestionReport(BaseModel):
     background_info: str
     grading_rubric: list[str]
     student_answer: str
-    criterion_scores: list[CriterionScore]
     overall_score: int
-    grading_explanation: str
+    communication_score: int
+    relevance_score: int
+    specificity_score: int
+    strengths: list[str]
+    weaknesses: list[str]
+    coaching_tip: str
+    improved_answer: str
     time_spent_seconds: float
+    star_check: StarCheck | None = None
 
 
 class FinishExamResponse(BaseModel):
@@ -227,7 +284,7 @@ class FinishExamResponse(BaseModel):
 
 
 class LLMComposite(BaseModel):
-    composite_score: int = Field(ge=0, le=100)
+    composite_score: int = Field(ge=0, le=10)
     composite_feedback: str = Field(min_length=1)
 
 
@@ -241,7 +298,7 @@ app = FastAPI(title="Capstone Question Generator API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origin_regex=r"http://localhost:\d+",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -474,6 +531,7 @@ async def configure_exam(
         "topics": request.topics,
         "num_questions": request.num_questions,
         "difficulty": request.difficulty,
+        "interview_type": request.interview_type,
         "special_instructions": request.special_instructions.strip(),
         "created_at": _now_iso(),
     }
@@ -510,6 +568,7 @@ async def start_exam(request: StartExamRequest) -> StartExamResponse:
     topics = list(request.topics)
     num_questions = request.num_questions
     difficulty: Difficulty = request.difficulty
+    interview_type: InterviewType = request.interview_type
 
     if request.config_id is not None:
         config = _exam_configs.get(request.config_id)
@@ -519,15 +578,19 @@ async def start_exam(request: StartExamRequest) -> StartExamResponse:
                 detail=f"Exam config {request.config_id!r} not found.",
             )
         special_instructions = config["special_instructions"]
+        interview_type = config.get("interview_type", interview_type)
         if not topics:
             topics = list(config["topics"])
 
     session_id = uuid.uuid4().hex
+    practice_goal = normalize_practice_goal(request.practice_goal)
     _exam_sessions[session_id] = {
         "session_id": session_id,
         "student_name": request.student_name,
         "domain": domain,
         "difficulty": difficulty,
+        "interview_type": interview_type,
+        "practice_goal": practice_goal,
         "num_questions": num_questions,
         "topics": topics,
         "config_id": request.config_id,
@@ -543,7 +606,9 @@ async def start_exam(request: StartExamRequest) -> StartExamResponse:
         student_name=request.student_name,
         domain=domain,
         difficulty=difficulty,
+        interview_type=interview_type,
         num_questions=num_questions,
+        practice_goal=practice_goal,
     )
 
 
@@ -561,6 +626,9 @@ async def generate_question(
     request: GenerateQuestionRequest,
 ) -> GenerateQuestionResponse:
     session = _require_session(request.session_id)
+
+    if request.practice_goal is not None:
+        session["practice_goal"] = normalize_practice_goal(request.practice_goal)
 
     if session["status"] == "completed":
         raise HTTPException(
@@ -613,17 +681,34 @@ async def generate_question(
     )
 
     difficulty = session["difficulty"]
+    interview_type = session.get("interview_type", "general")
+    practice_goal = normalize_practice_goal(session.get("practice_goal"))
     style_guidance = DIFFICULTY_QUESTION_STYLE[difficulty]
 
     system_prompt = (
-        "You are an expert educational assessment designer. Generate exactly "
-        "one essay question tailored to the given domain, difficulty, and "
-        "subtopic constraints. Respond only with valid JSON matching this "
+        "You are generating a realistic interview question for the role or domain provided by the user. "
+        "The role may be technical, non-technical, professional, service-based, retail, healthcare, education, "
+        "business, trade-based, creative, or entry-level. Do not assume the role is technical unless the user's "
+        "role clearly requires technical knowledge. Do not default to software engineering, data analytics, or "
+        "tech examples unless the role asks for that. Tailor wording to the specific role entered by the user. "
+        "Prefer realistic college-student, entry-level, or early-career framing when appropriate. "
+        "Interview type rules: For behavioral interviews, ask a realistic STAR-style behavioral interview "
+        "question that fits the selected role. For technical interviews, ask a role-relevant skills, process, "
+        "scenario, or knowledge question; if the role is not traditionally technical, interpret technical as "
+        "job-specific skills or procedures (for example, Nurse: patient care process or clinical judgment; "
+        "Store Manager: inventory, scheduling, customer escalation, or team leadership; Electrician: safety, "
+        "troubleshooting, or code-aware work). For general interviews, ask a broad realistic interview question "
+        "appropriate for the role and experience level. "
+        "You are also an interview coach: respond only with valid JSON matching this "
         f"schema: {prompt_schema}. "
-        "The background_info must be a short paragraph of context. "
-        "The question must be a single essay prompt. "
-        "The grading_rubric must be 3-5 concise criteria. "
-        "The topic must be a short 2-6 word label naming the subtopic. "
+        "The background_info should briefly frame the role context. "
+        "The question must be one interview question. "
+        "The grading_rubric must be 3-5 concise criteria for evaluating interview "
+        "answers for this role and question type. "
+        "The topic must be a short 2-6 word label. "
+        "Avoid generic overused interview prompts unless the context clearly requires it. "
+        "Prioritize specific, scenario-based, role-grounded questions with realistic "
+        "workplace constraints, tradeoffs, and details. "
         f"Difficulty guidance: {style_guidance} "
         "Do not include markdown, code fences, or any extra text."
     )
@@ -631,10 +716,13 @@ async def generate_question(
     user_prompt = (
         f"Domain: {session['domain']}\n"
         f"Difficulty: {difficulty}\n"
+        f"Interview type: {interview_type}\n"
+        f"Practice goal: {practice_goal}\n"
         f"Question number: {question_index + 1} of {total_questions}\n"
         f"Already-covered subtopics (do NOT repeat):\n{covered_block}\n"
         f"{focus_block}\n"
         + (f"{special_block}\n" if special_block else "")
+        + "Tailor the question so the candidate can practice toward this practice goal.\n"
     )
 
     generated = await call_together_json(
@@ -695,6 +783,217 @@ def _align_criterion_scores(
     return aligned
 
 
+def _sanitize_feedback_items(items: list[str]) -> list[str]:
+    return [item.strip() for item in items if isinstance(item, str) and item.strip()]
+
+
+def _word_count(text: str) -> int:
+    return len(re.findall(r"\b[\w'-]+\b", text))
+
+
+def _is_low_quality_answer(answer: str, question: str) -> bool:
+    normalized = re.sub(r"\s+", " ", answer.strip().lower())
+    words = re.findall(r"\b[\w'-]+\b", normalized)
+    unique_ratio = (len(set(words)) / len(words)) if words else 0.0
+
+    if not words:
+        return True
+    if len(words) < 20:
+        return True
+    if unique_ratio < 0.45:
+        return True
+
+    return False
+
+
+def _boolish(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    return False
+
+
+def finalize_star_check(
+    raw: Any, *, interview_type: InterviewType
+) -> StarCheck | None:
+    if interview_type != "behavioral":
+        return None
+    if raw is None:
+        return StarCheck(
+            situation=False, task=False, action=False, result=False
+        )
+    if isinstance(raw, StarCheck):
+        return raw
+    if isinstance(raw, dict):
+        return StarCheck(
+            situation=_boolish(raw.get("situation")),
+            task=_boolish(raw.get("task")),
+            action=_boolish(raw.get("action")),
+            result=_boolish(raw.get("result")),
+        )
+    return StarCheck(
+        situation=False, task=False, action=False, result=False
+    )
+
+
+def _normalize_llm_grade_answer(
+    graded: LLMGradeAnswer, rubric: list[str]
+) -> LLMGradeAnswer:
+    strengths = _sanitize_feedback_items(graded.strengths)
+    weaknesses = _sanitize_feedback_items(graded.weaknesses)
+
+    if not strengths:
+        strengths = [
+            "You attempted the question and addressed the core prompt."
+        ]
+    if not weaknesses:
+        weaknesses = [
+            "Add more concrete examples and outcomes to strengthen your answer."
+        ]
+
+    coaching_tip = (graded.coaching_tip or "").strip() or (
+        "Use a concise STAR structure: state the situation, your action, "
+        "and a measurable result."
+    )
+    improved_answer = (graded.improved_answer or "").strip() or (
+        "I would approach this by clarifying priorities, aligning stakeholders "
+        "on deadlines, and sharing a concrete follow-up plan with clear owners."
+    )
+
+    base_score = graded.overall_score if graded.overall_score is not None else 5
+    communication_score = (
+        graded.communication_score
+        if graded.communication_score is not None
+        else base_score
+    )
+    relevance_score = (
+        graded.relevance_score if graded.relevance_score is not None else base_score
+    )
+    specificity_score = (
+        graded.specificity_score
+        if graded.specificity_score is not None
+        else base_score
+    )
+
+    overall_from_categories = round(
+        (communication_score + relevance_score + specificity_score) / 3
+    )
+    overall_score = (
+        graded.overall_score
+        if graded.overall_score is not None
+        else overall_from_categories
+    )
+
+    return LLMGradeAnswer(
+        overall_score=max(0, min(10, int(overall_score))),
+        communication_score=max(0, min(10, int(communication_score))),
+        relevance_score=max(0, min(10, int(relevance_score))),
+        specificity_score=max(0, min(10, int(specificity_score))),
+        strengths=strengths,
+        weaknesses=weaknesses,
+        coaching_tip=coaching_tip,
+        improved_answer=improved_answer,
+        star_check=graded.star_check,
+    )
+
+
+def _enforce_quality_floor(
+    graded: LLMGradeAnswer, *, answer: str, question: str
+) -> LLMGradeAnswer:
+    if not _is_low_quality_answer(answer, question):
+        return graded
+
+    return LLMGradeAnswer(
+        overall_score=min(graded.overall_score or 3, 3),
+        communication_score=min(graded.communication_score or 3, 3),
+        relevance_score=min(graded.relevance_score or 2, 2),
+        specificity_score=min(graded.specificity_score or 2, 2),
+        strengths=graded.strengths or ["You submitted an answer attempt."],
+        weaknesses=[
+            "The response is too short or lacks enough detail to evaluate strongly.",
+            "The answer does not clearly address the specific interview question.",
+            "Add concrete examples and reasoning to show interview-ready thinking.",
+        ],
+        coaching_tip=(
+            "Answer directly in 4-6 sentences using a concrete example, clear reasoning, "
+            "and a measurable outcome."
+        ),
+        improved_answer=(
+            "In this scenario, I would first align expectations by setting a response "
+            "deadline and explaining project risk. If a stakeholder remains unresponsive, "
+            "I would escalate through the agreed governance path while offering concise "
+            "options for decision-making. I would document decisions, assign clear owners, "
+            "and track outcomes in weekly updates to protect timeline and quality."
+        ),
+        star_check=graded.star_check,
+    )
+
+
+def _practice_goal_grading_directive(practice_goal: str) -> str:
+    mapping: dict[str, str] = {
+        "Sound more confident": (
+            "Prioritize whether the answer sounded confident, clear, and professional. "
+            "In weaknesses, explicitly mention if the answer sounded unsure, vague, passive, "
+            "or hesitant when applicable."
+        ),
+        "Use better examples": (
+            "Prioritize whether the answer included a specific, concrete example. "
+            "In weaknesses, mention if the response was too general or lacked a concrete example."
+        ),
+        "Be more concise": (
+            "Prioritize whether the answer was focused and direct. "
+            "In weaknesses, mention if it was repetitive, too long, or unfocused when applicable."
+        ),
+        "Prepare for role-specific questions": (
+            "Prioritize job-specific knowledge, correct use of role-relevant concepts, reasoning, and clarity—"
+            "whether that is clinical, operational, customer-facing, trade, creative, or technical. "
+            "In weaknesses, mention shallow reasoning or missing important role-specific detail when applicable."
+        ),
+        "Improve structure": (
+            "Prioritize organization, flow, and whether the answer was easy to follow. "
+            "In weaknesses, mention scattered reasoning, poor ordering, or missing a clear "
+            "beginning/middle/end when applicable."
+        ),
+    }
+    return mapping.get(practice_goal, mapping[DEFAULT_PRACTICE_GOAL])
+
+
+class PrepareAnswerRetryRequest(BaseModel):
+    session_id: str = Field(min_length=1)
+
+
+class PrepareAnswerRetryResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+
+
+@app.post("/api/prepare-answer-retry", response_model=PrepareAnswerRetryResponse)
+async def prepare_answer_retry(
+    request: PrepareAnswerRetryRequest,
+) -> PrepareAnswerRetryResponse:
+    session = _require_session(request.session_id)
+    if session["status"] == "completed":
+        raise HTTPException(
+            status_code=400,
+            detail="Exam already completed.",
+        )
+    if not session["questions"]:
+        raise HTTPException(
+            status_code=400,
+            detail="No graded answer to retry. Submit an answer first.",
+        )
+    last = session["questions"][-1]
+    session["pending_question"] = {
+        "topic": last["topic"],
+        "background_info": last["background_info"],
+        "question": last["question"],
+        "grading_rubric": last["grading_rubric"],
+    }
+    return PrepareAnswerRetryResponse()
+
+
 @app.post("/api/grade-answer", response_model=GradeAnswerResponse)
 async def grade_answer(request: GradeAnswerRequest) -> GradeAnswerResponse:
     session = _require_session(request.session_id)
@@ -714,62 +1013,110 @@ async def grade_answer(request: GradeAnswerRequest) -> GradeAnswerResponse:
 
     question_index = len(session["questions"])
     difficulty = session["difficulty"]
+    interview_type: InterviewType = session.get("interview_type", "general")
+    practice_goal = normalize_practice_goal(
+        request.practice_goal
+        if request.practice_goal is not None
+        else session.get("practice_goal")
+    )
+    if request.practice_goal is not None:
+        session["practice_goal"] = practice_goal
+
     strictness = DIFFICULTY_GRADING_STRICTNESS[difficulty]
     rubric: list[str] = pending["grading_rubric"]
 
-    prompt_schema = build_prompt_schema(GradeAnswerResponse)
+    prompt_schema = build_prompt_schema(LLMGradeAnswer)
     rubric_lines = "\n".join(
         f"{index}. {criterion}"
         for index, criterion in enumerate(rubric, start=1)
     )
 
+    practice_directive = _practice_goal_grading_directive(practice_goal)
+    harsher_directive = ""
+    if request.harsher_feedback:
+        harsher_directive = (
+            "STRICT FEEDBACK MODE: The candidate enabled harsher feedback. Be more direct and rigorous. "
+            "Use a tougher scoring bar: do not inflate scores; vague, shallow, or incomplete answers should "
+            "receive clearly lower marks. Call out missing specifics, weak structure, hand-waving, and lack "
+            "of measurable outcomes. Weaknesses should be blunt but professional—never rude, insulting, or "
+            "discriminatory. Coaching must stay constructive and actionable. "
+        )
+    if interview_type == "behavioral":
+        star_rules = (
+            "Because interview_type is behavioral, include star_check as an object with "
+            "boolean fields situation, task, action, and result. "
+            "situation=true only if the candidate gives context or background. "
+            "task=true only if they explain their responsibility or goal. "
+            "action=true only if they explain what they personally did. "
+            "result=true only if they explain outcome, result, impact, or lesson learned. "
+        )
+    else:
+        star_rules = (
+            "Because interview_type is not behavioral, set star_check to null in the JSON."
+        )
+
     system_prompt = (
-        "You are an expert essay grader. Evaluate the student's answer "
-        "against every rubric criterion. Respond only with valid JSON "
-        f"matching this schema: {prompt_schema}. "
-        "The criterion_scores array must contain one item for each rubric "
-        "criterion, in the same order provided. Each criterion field must "
-        "exactly match the rubric text. "
-        "Each score must be an integer from 0 to 100. The overall_score must "
-        "be an integer from 0 to 100 reflecting the full submission. "
-        "IMPORTANT: every per-criterion feedback string must explain "
-        "specifically what the student would need to do to improve that "
-        "score. The grading_explanation must summarize strengths, "
-        "weaknesses, and concrete improvements that would raise the overall "
-        "grade. "
-        "Use time_spent_seconds as context, but do not reward or penalize "
-        "time on its own unless clearly relevant to answer quality. "
+        "You are an expert mock interviewer evaluating a candidate answer. "
+        "The mock interview may be for any realistic job role. Evaluate whether the answer fits the specific "
+        "role, question, and rubric—do not grade every answer like a software or data analytics interview unless "
+        "the role and question clearly warrant that. For non-technical roles, judge job-specific reasoning, "
+        "communication, professionalism, customer or patient or team awareness, safety, judgment, leadership, or "
+        "problem-solving as appropriate. For technical roles, judge technical accuracy, role-specific knowledge, "
+        "and clarity. For service, retail, healthcare, education, trade, creative, or business roles, adapt "
+        "strengths, weaknesses, coaching_tip, and improved_answer to that field with concrete, role-appropriate "
+        "language. "
+        "Respond only with valid JSON matching this schema: "
+        f"{prompt_schema}. "
+        "overall_score, communication_score, relevance_score, and "
+        "specificity_score must each be integers from 0 to 10. "
+        "strengths and weaknesses must be concise lists of specific observations. "
+        "Return at least 2 strengths and at least 2 weaknesses. "
+        "Apply strict penalties for low-quality answers: if the answer is very short, "
+        "irrelevant, vague, repetitive/nonsense, lacks specific examples, or lacks clear "
+        "reasoning, assign low scores. A one-word or nonsense answer must not receive a "
+        "good score. "
+        "coaching_tip must be one actionable sentence or short paragraph. improved_answer must be "
+        "a stronger sample interview answer for this same question and role context. "
+        "Coaching_tip must directly reference what the candidate did poorly or well in "
+        "this specific answer, not generic advice. "
+        "Use time_spent_seconds as context, but do not reward or penalize time "
+        "by itself. "
         f"Difficulty calibration: {strictness} "
-        "Do not include markdown, code fences, or any extra text."
+        f"{star_rules}"
+        f"Practice goal for this attempt: {practice_goal}. {practice_directive} "
+        f"{harsher_directive}"
+        "Do not include markdown, code fences, or any explanation text before or after the JSON."
     )
 
     user_prompt = (
+        f"Interview type: {interview_type}\n"
+        f"Practice goal: {practice_goal}\n"
         f"Question:\n{pending['question']}\n\n"
         f"Grading rubric:\n{rubric_lines}\n\n"
         f"Background info:\n{pending['background_info']}\n\n"
         f"Student answer:\n{request.student_answer}\n\n"
         f"Time spent (seconds): {request.time_spent_seconds}"
     )
+    if request.confidence_level is not None:
+        user_prompt += (
+            f"\nSelf-reported confidence (for context only): {request.confidence_level}\n"
+        )
 
     graded = await call_together_json(
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
-        response_model=GradeAnswerResponse,
+        response_model=LLMGradeAnswer,
         temperature=0.2,
     )
-
-    if len(graded.criterion_scores) != len(rubric):
-        raise HTTPException(
-            status_code=502,
-            detail=(
-                "Together API returned a criterion_scores array with the "
-                "wrong number of items."
-            ),
-        )
-
-    aligned_scores = _align_criterion_scores(rubric, graded.criterion_scores)
+    graded = _normalize_llm_grade_answer(graded, rubric)
+    graded = _enforce_quality_floor(
+        graded,
+        answer=request.student_answer,
+        question=pending["question"],
+    )
+    star_final = finalize_star_check(graded.star_check, interview_type=interview_type)
 
     record: dict[str, Any] = {
         "question_index": question_index,
@@ -779,19 +1126,51 @@ async def grade_answer(request: GradeAnswerRequest) -> GradeAnswerResponse:
         "grading_rubric": rubric,
         "student_answer": request.student_answer,
         "time_spent_seconds": request.time_spent_seconds,
-        "criterion_scores": [cs.model_dump() for cs in aligned_scores],
         "overall_score": graded.overall_score,
-        "grading_explanation": graded.grading_explanation,
+        "communication_score": graded.communication_score,
+        "relevance_score": graded.relevance_score,
+        "specificity_score": graded.specificity_score,
+        "strengths": graded.strengths,
+        "weaknesses": graded.weaknesses,
+        "coaching_tip": graded.coaching_tip,
+        "improved_answer": graded.improved_answer,
+        "star_check": star_final.model_dump() if star_final is not None else None,
     }
     session["questions"].append(record)
     session["pending_question"] = None
 
     return GradeAnswerResponse(
-        criterion_scores=aligned_scores,
         overall_score=graded.overall_score,
-        grading_explanation=graded.grading_explanation,
+        communication_score=graded.communication_score,
+        relevance_score=graded.relevance_score,
+        specificity_score=graded.specificity_score,
+        strengths=graded.strengths,
+        weaknesses=graded.weaknesses,
+        coaching_tip=graded.coaching_tip,
+        improved_answer=graded.improved_answer,
         question_index=question_index,
+        star_check=star_final,
     )
+
+
+def star_check_from_record(raw: Any) -> StarCheck | None:
+    if raw is None:
+        return None
+    if isinstance(raw, StarCheck):
+        return raw
+    if isinstance(raw, dict):
+        try:
+            return StarCheck.model_validate(
+                {
+                    "situation": _boolish(raw.get("situation")),
+                    "task": _boolish(raw.get("task")),
+                    "action": _boolish(raw.get("action")),
+                    "result": _boolish(raw.get("result")),
+                }
+            )
+        except ValidationError:
+            return None
+    return None
 
 
 @app.post("/api/finish-exam", response_model=FinishExamResponse)
@@ -813,19 +1192,21 @@ async def finish_exam(request: FinishExamRequest) -> FinishExamResponse:
     difficulty: Difficulty = session["difficulty"]
     strictness = DIFFICULTY_GRADING_STRICTNESS[difficulty]
 
-    # Build the summary the LLM reads. Keep it compact: rubric-level scores,
-    # overall scores per question, and the student's answer.
+    # Build the summary the LLM reads.
     summary_lines: list[str] = []
     for q in session["questions"]:
         summary_lines.append(f"Question {q['question_index'] + 1}: {q['question']}")
         summary_lines.append(f"Subtopic: {q['topic']}")
         summary_lines.append(f"Student answer: {q['student_answer']}")
-        summary_lines.append(f"Overall score: {q['overall_score']}/100")
-        summary_lines.append("Per-criterion scores:")
-        for cs in q["criterion_scores"]:
-            summary_lines.append(
-                f"  - {cs['criterion']}: {cs['score']}/100 — {cs['feedback']}"
-            )
+        summary_lines.append(f"Overall score: {q['overall_score']}/10")
+        summary_lines.append(f"Communication score: {q['communication_score']}/10")
+        summary_lines.append(f"Relevance score: {q['relevance_score']}/10")
+        summary_lines.append(f"Specificity score: {q['specificity_score']}/10")
+        for item in q["strengths"]:
+            summary_lines.append(f"  - Strength: {item}")
+        for item in q["weaknesses"]:
+            summary_lines.append(f"  - Weakness: {item}")
+        summary_lines.append(f"Coaching tip: {q['coaching_tip']}")
         summary_lines.append(
             f"Time spent: {q['time_spent_seconds']:.0f}s"
         )
@@ -834,11 +1215,11 @@ async def finish_exam(request: FinishExamRequest) -> FinishExamResponse:
     prompt_schema = build_prompt_schema(LLMComposite)
 
     system_prompt = (
-        "You are an expert examiner producing a composite grade and "
-        "feedback for a student's full multi-question essay exam. Respond "
+        "You are an expert interviewer producing a composite grade and "
+        "feedback for a candidate's full mock interview session. Respond "
         "only with valid JSON matching this schema: "
         f"{prompt_schema}. "
-        "The composite_score must be an integer from 0 to 100. It should "
+        "The composite_score must be an integer from 0 to 10. It should "
         "reflect the student's overall mastery across the entire exam, not "
         "a simple average: weight consistency, depth, and coverage of the "
         "assigned subtopics. "
@@ -874,10 +1255,16 @@ async def finish_exam(request: FinishExamRequest) -> FinishExamResponse:
             background_info=q["background_info"],
             grading_rubric=q["grading_rubric"],
             student_answer=q["student_answer"],
-            criterion_scores=[CriterionScore(**cs) for cs in q["criterion_scores"]],
             overall_score=q["overall_score"],
-            grading_explanation=q["grading_explanation"],
+            communication_score=q["communication_score"],
+            relevance_score=q["relevance_score"],
+            specificity_score=q["specificity_score"],
+            strengths=q["strengths"],
+            weaknesses=q["weaknesses"],
+            coaching_tip=q["coaching_tip"],
+            improved_answer=q["improved_answer"],
             time_spent_seconds=q["time_spent_seconds"],
+            star_check=star_check_from_record(q.get("star_check")),
         )
         for q in session["questions"]
     ]
